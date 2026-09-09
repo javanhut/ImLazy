@@ -37,12 +37,14 @@ alias = ["fmt", "f"]
 
 [commands.install]
 desc = "Install imlazy to the local bin"
-run = ["mv ./{{name}} /usr/local/bin/"]
+run = ["install -m 755 ./{{name}} /usr/local/bin/{{name}}"]
 dep = ["build"]
+escalate = true
 
 [commands.uninstall]
 desc = "Uninstall imlazy from local bin"
 run = ["rm /usr/local/bin/{{name}}"]
+escalate = true
 
 [commands.clean]
 desc = "Clean the local repo"

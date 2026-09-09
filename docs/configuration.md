@@ -29,6 +29,7 @@ env_file = [".env", ".env.local"]  # Load these before running anything
 notify = true                  # Desktop notification for long runs (default on)
 notify_after = "30s"           # How long is "long"
 shell = "ravenshell"           # Shell used to run commands (default: bash)
+escalate = "sudo"              # Privilege tool for commands marked escalate = true
 ```
 
 ### Shell
@@ -145,6 +146,7 @@ watch = ["**/*.go"]                 # Patterns for watch mode
 if_changed = ["**/*.go", "go.mod"]  # Only run if these changed
 env_file = [".env.build"]           # Load these env files for this command
 restart = true                      # Watch mode: kill and relaunch on change (dev servers)
+escalate = true                     # Run these steps as root; deps still run as you
 ```
 
 ### Platform-Specific Commands
@@ -183,6 +185,34 @@ Run all of them:
 ```bash
 imlazy test:*
 ```
+
+### Escalation
+
+`escalate = true` runs a command's own steps through the privilege tool
+(`sudo` unless `[settings] escalate` or `$IMLAZY_ESCALATE` says otherwise).
+Its dependencies, pre and post hooks still run as you. That is the whole
+point: `imlazy install` builds as your user and only the copy into `/usr`
+asks for a password.
+
+```toml
+[commands.build]
+run = ["cargo build --release"]
+
+[commands.install]
+dep = ["build"]                      # runs as you
+escalate = true                      # these steps run as root
+run = ["install -m 755 target/release/app /usr/local/bin/app"]
+```
+
+Never `sudo imlazy install`. If you do anyway, imlazy notices it is root via
+sudo and runs the non-escalated steps as `$SUDO_USER`, so the build still does
+not litter your home directory with root-owned files -- but it will tell you.
+`imlazy list` marks escalated commands with `[root]`, and an escalated step is
+echoed with `#` instead of `$`.
+
+sudo applies its own environment policy to escalated steps; set
+`escalate = "sudo -E"` to keep the command's environment, or name another
+tool (`doas`, `run0`).
 
 ### Dependencies
 

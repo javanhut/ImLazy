@@ -21,6 +21,10 @@ type Settings struct {
 	// (e.g. "bash -lc"). The special value "auto" uses $SHELL. Overridable at
 	// runtime with the IMLAZY_SHELL environment variable.
 	Shell string `toml:"shell"`
+	// Escalate is the privilege tool used for commands marked escalate =
+	// true: "sudo" (the default), "doas", "run0", or a tool with flags such
+	// as "sudo -E". Overridable at runtime with IMLAZY_ESCALATE.
+	Escalate string `toml:"escalate"`
 }
 
 // Config represents the full lazy.toml configuration.
@@ -54,6 +58,11 @@ type Command struct {
 	RetryDelay string            `toml:"retry_delay"`
 	EnvFile    []string          `toml:"env_file"`
 	Restart    bool              `toml:"restart"`
+	// Escalate runs this command's own steps through the privilege tool
+	// ([settings] escalate, default sudo). Dependencies, pre and post hooks
+	// still run as the invoking user, which is what keeps a build out of
+	// root's hands when only the install step needs it.
+	Escalate bool `toml:"escalate"`
 }
 
 // PlatformRun handles both simple run arrays and platform-specific runs.
@@ -124,6 +133,10 @@ type RunOptions struct {
 	// Service marks a long-running command managed by watch --restart;
 	// it runs in its own process group so it can be killed and restarted.
 	Service bool
+	// Escalate is set for the steps of a command marked escalate = true. It
+	// is set on the executing options only, never on those handed to
+	// dependencies or hooks.
+	Escalate bool
 	// Env, when non-nil, is the full environment for the child process. It is
 	// built per-command (layering dotenv files and configured env over the
 	// process environment) so parallel commands never mutate shared global

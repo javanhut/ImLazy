@@ -92,6 +92,7 @@ Done.
 - **Dotenv support** - load `.env` files
 - **Timeouts & retries** - for flaky stuff
 - **Hooks & conditionals** - `pre`/`post` commands, `if_changed` to skip work that's already done
+- **Escalation done right** - `escalate = true` runs only that command's steps as root; the build it depends on stays yours
 - **Namespacing** - `test:unit`, `test:e2e`, run with `test:*`
 - **Migration** - auto-convert Makefiles, justfiles, Taskfiles, or npm scripts
 - **`imlazy add` / `imlazy edit`** - change the config without remembering where it is

@@ -25,6 +25,8 @@ type Runner struct {
 	procMu      sync.Mutex
 	currentProc *os.Process
 	killed      bool
+	// demotionNoted: the one-time notice about running steps as SUDO_USER.
+	demotionNoted bool
 }
 
 // NewRunner creates a Runner bound to the given Config.
@@ -105,6 +107,7 @@ func (r *Runner) runCommandWithVisited(name string, visiting map[string]bool, op
 	execOpts := opts
 	execOpts.Env = env
 	execOpts.Dir = dir
+	execOpts.Escalate = cmd.Escalate
 
 	lastErr := r.executeWithRetry(cmd, extraVars, execOpts, resolvedName)
 
@@ -402,13 +405,13 @@ func (r *Runner) executeCommands(runCommands []string, extraVars map[string]stri
 
 		if opts.DryRun {
 			if !opts.Quiet {
-				fmt.Printf("[dry-run] %s\n", interpolatedCmd)
+				fmt.Printf("[dry-run] %s %s\n", r.promptFor(opts), interpolatedCmd)
 			}
 			continue
 		}
 
 		if !opts.Quiet {
-			output.PrintCommand("$ %s", interpolatedCmd)
+			output.PrintCommand("%s %s", r.promptFor(opts), interpolatedCmd)
 		}
 
 		if err := r.runWithTimeout(interpolatedCmd, timeout, opts); err != nil {
@@ -467,9 +470,9 @@ func (r *Runner) runWithTimeout(interpolatedCmd string, timeout time.Duration, o
 	}
 	defer cancel()
 
-	cmdline := buildCommand(ctx, r.Config.Settings.Shell, interpolatedCmd)
-	if opts.Env != nil {
-		cmdline.Env = opts.Env
+	cmdline, err := r.buildPrivilegedCommand(ctx, interpolatedCmd, opts)
+	if err != nil {
+		return err
 	}
 	if opts.Dir != "" {
 		cmdline.Dir = opts.Dir
@@ -489,7 +492,10 @@ func (r *Runner) runWithTimeout(interpolatedCmd string, timeout time.Duration, o
 	}
 
 	if timeout > 0 || opts.Service {
-		cmdline.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+		if cmdline.SysProcAttr == nil {
+			cmdline.SysProcAttr = &syscall.SysProcAttr{}
+		}
+		cmdline.SysProcAttr.Setpgid = true
 
 		sigChan := make(chan os.Signal, 1)
 		signal.Notify(sigChan, syscall.SIGINT, syscall.SIGTERM)
@@ -685,4 +691,70 @@ func (c *Config) RunCommandWithOptions(name string, opts RunOptions) error {
 // Deprecated: Use Runner.RunMultipleCommands instead.
 func (c *Config) RunMultipleCommands(commands []string, opts RunOptions, parallel bool) error {
 	return NewRunner(c).RunMultipleCommands(commands, opts, parallel)
+}
+
+// promptFor is the prompt character printed before a step: "$" for the
+// invoking user, "#" for a step that runs as root.
+func (r *Runner) promptFor(opts RunOptions) string {
+	mode := decidePrivilege(opts.Escalate, os.Geteuid(), os.Getenv("SUDO_USER"))
+	if mode == privEscalate || (mode == privAsIs && os.Geteuid() == 0) {
+		return "#"
+	}
+	return "$"
+}
+
+// buildPrivilegedCommand is buildCommand plus the privilege decision: an
+// escalated step is wrapped in the privilege tool, and a step of a
+// non-escalated command run from a sudo'd root is demoted to the invoking
+// user. The environment is applied either way; note that sudo applies its
+// own environment policy on top (use "sudo -E" as the tool to keep it).
+func (r *Runner) buildPrivilegedCommand(ctx context.Context, cmdStr string, opts RunOptions) (*exec.Cmd, error) {
+	env := opts.Env
+	if env == nil {
+		env = os.Environ()
+	}
+	mode := decidePrivilege(opts.Escalate, os.Geteuid(), os.Getenv("SUDO_USER"))
+	if mode != privAsIs && !supportsPrivilege() {
+		return nil, fmt.Errorf("escalate is not supported on %s", runtime.GOOS)
+	}
+
+	switch mode {
+	case privEscalate:
+		shell, prefix := shellInvocation(r.Config.Settings.Shell)
+		tool := escalator(r.Config.Settings.Escalate)
+		args := append(append(append([]string{}, tool[1:]...), "--", shell), prefix...)
+		args = append(args, cmdStr)
+		c := exec.CommandContext(ctx, tool[0], args...)
+		c.Env = env
+		return c, nil
+
+	case privDemote:
+		name := invokingUser()
+		cred, u, err := demotedCredential(name)
+		if err != nil {
+			return nil, err
+		}
+		r.noteDemotionOnce(name)
+		c := buildCommand(ctx, r.Config.Settings.Shell, cmdStr)
+		c.Env = demotedEnv(env, u)
+		c.SysProcAttr = &syscall.SysProcAttr{Credential: cred}
+		return c, nil
+	}
+
+	c := buildCommand(ctx, r.Config.Settings.Shell, cmdStr)
+	c.Env = env
+	return c, nil
+}
+
+// noteDemotionOnce says once per run that steps are being handed back to
+// the invoking user, so a `sudo imlazy install` habit is corrected rather
+// than silently tolerated.
+func (r *Runner) noteDemotionOnce(name string) {
+	r.procMu.Lock()
+	defer r.procMu.Unlock()
+	if r.demotionNoted {
+		return
+	}
+	r.demotionNoted = true
+	output.PrintInfo("Running as root via sudo; steps that do not need root run as %s. Only commands marked escalate = true need it, so plain 'imlazy' is enough.", name)
 }

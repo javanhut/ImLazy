@@ -312,7 +312,11 @@ func main() {
 				fmt.Printf("Commands in namespace '%s':\n", namespace)
 				for _, name := range commands {
 					cmd, _ := info.GetCommand(name)
-					fmt.Printf("  %-20s %s\n", output.Command("%s", name), cmd.Desc)
+					desc := cmd.Desc
+					if cmd.Escalate {
+						desc += " [root]"
+					}
+					fmt.Printf("  %-20s %s\n", output.Command("%s", name), desc)
 				}
 			}
 		} else {

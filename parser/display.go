@@ -17,7 +17,11 @@ func (c *Config) PrintCommands() {
 			aliasStr = fmt.Sprintf(" (%s)", strings.Join(cmd.Alias, ", "))
 		}
 		displayName := name + aliasStr
-		fmt.Printf("  %-18s %s\n", output.Command("%s", displayName), cmd.Desc)
+		desc := cmd.Desc
+		if cmd.Escalate {
+			desc += " [root]"
+		}
+		fmt.Printf("  %-18s %s\n", output.Command("%s", displayName), desc)
 	}
 }
 
