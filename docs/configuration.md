@@ -147,6 +147,7 @@ if_changed = ["**/*.go", "go.mod"]  # Only run if these changed
 env_file = [".env.build"]           # Load these env files for this command
 restart = true                      # Watch mode: kill and relaunch on change (dev servers)
 escalate = true                     # Run these steps as root; deps still run as you
+writes = ["/usr/local/bin"]         # ...unless you can already write everything listed here
 ```
 
 ### Platform-Specific Commands
@@ -213,6 +214,28 @@ echoed with `#` instead of `$`.
 sudo applies its own environment policy to escalated steps; set
 `escalate = "sudo -E"` to keep the command's environment, or name another
 tool (`doas`, `run0`).
+
+#### Skipping root when you don't need it
+
+Some systems hand `/usr/local` to a group (RavenLinux gives it to `wheel`,
+setgid and group-writable) so that a member can install there without
+becoming root. Tell imlazy what an escalated command writes, and it only
+escalates when something on the list is out of your reach:
+
+```toml
+[commands.install]
+dep = ["build"]
+escalate = true
+writes = ["{{bindir}}"]              # writable by you? then no sudo, no prompt
+run = ["install -m 755 target/release/app {{bindir}}/app"]
+```
+
+The check is a real `access(2)` call, so group membership counts. A path that
+does not exist yet is judged by its nearest existing parent, because creating
+it is a write to that directory. Relative paths are taken from the command's
+`dir`. With no `writes` list, `escalate = true` behaves as before and always
+goes through the privilege tool. The step's prompt shows which way it went:
+`$` when it ran as you, `#` when it went through the tool.
 
 ### Dependencies
 

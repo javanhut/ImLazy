@@ -40,11 +40,13 @@ desc = "Install imlazy to the local bin"
 run = ["install -m 755 ./{{name}} /usr/local/bin/{{name}}"]
 dep = ["build"]
 escalate = true
+writes = ["/usr/local/bin"]
 
 [commands.uninstall]
 desc = "Uninstall imlazy from local bin"
 run = ["rm /usr/local/bin/{{name}}"]
 escalate = true
+writes = ["/usr/local/bin"]
 
 [commands.clean]
 desc = "Clean the local repo"

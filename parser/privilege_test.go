@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"os/user"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -30,6 +31,53 @@ func TestDecidePrivilege(t *testing.T) {
 		if got != c.want {
 			t.Errorf("decidePrivilege(escalate=%v, euid=%d, sudoUser=%q) = %v, want %v", c.escalate, c.euid, c.sudoUser, got, c.want)
 		}
+	}
+}
+
+// A `writes` path is judged by what exists: the path, or the nearest
+// ancestor that does, since installing a new file writes its directory.
+func TestWritableByMe(t *testing.T) {
+	dir := t.TempDir()
+	if !writableByMe(dir) {
+		t.Errorf("writableByMe(%q) = false for a fresh temp dir", dir)
+	}
+	if !writableByMe(filepath.Join(dir, "not", "yet", "there")) {
+		t.Errorf("a path under a writable dir should be writable before it exists")
+	}
+	if os.Geteuid() == 0 {
+		t.Skip("root can write anything; the read-only case needs an ordinary user")
+	}
+	ro := filepath.Join(dir, "ro")
+	if err := os.Mkdir(ro, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	if writableByMe(ro) {
+		t.Errorf("writableByMe(%q) = true for a 0555 dir", ro)
+	}
+	if writableByMe(filepath.Join(ro, "app")) {
+		t.Errorf("a new file under a 0555 dir should not be writable")
+	}
+}
+
+// No list: always escalate. A list: escalate only if something in it is out
+// of the user's reach.
+func TestNeedsRoot(t *testing.T) {
+	dir := t.TempDir()
+	if !needsRoot(nil) {
+		t.Errorf("needsRoot(nil) = false; a command without `writes` must escalate")
+	}
+	if needsRoot([]string{dir, filepath.Join(dir, "bin")}) {
+		t.Errorf("needsRoot = true with every path writable")
+	}
+	if os.Geteuid() == 0 {
+		t.Skip("root can write anything")
+	}
+	ro := filepath.Join(dir, "ro")
+	if err := os.Mkdir(ro, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	if !needsRoot([]string{dir, filepath.Join(ro, "app")}) {
+		t.Errorf("needsRoot = false with one unwritable path in the list")
 	}
 }
 

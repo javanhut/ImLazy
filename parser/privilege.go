@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"os/user"
+	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
@@ -45,6 +46,44 @@ func decidePrivilege(escalate bool, euid int, sudoUser string) privMode {
 	default:
 		return privAsIs
 	}
+}
+
+// writableByMe reports whether this process can write path: the path itself
+// when it exists, otherwise the nearest existing ancestor, since installing a
+// new file is a write to its directory. It is the real access(2) check, so
+// supplementary groups count: a setgid, group-writable /usr/local/bin owned
+// by wheel answers yes to a wheel member and no to anyone else.
+func writableByMe(path string) bool {
+	p := filepath.Clean(path)
+	for {
+		if _, err := os.Lstat(p); err == nil {
+			const wOK = 2
+			return syscall.Access(p, wOK) == nil
+		}
+		parent := filepath.Dir(p)
+		if parent == p {
+			return false
+		}
+		p = parent
+	}
+}
+
+// needsRoot decides whether an escalated command has to go through the
+// privilege tool at all. With no `writes` list the answer is yes, as it
+// always was. With one, it is yes only if some listed path is not writable by
+// this user -- so on a system whose /usr/local belongs to a group the user is
+// in, `imlazy install` runs at the user's own prompt and never asks for a
+// password, and on any other system it escalates exactly as before.
+func needsRoot(writes []string) bool {
+	if len(writes) == 0 {
+		return true
+	}
+	for _, p := range writes {
+		if !writableByMe(p) {
+			return true
+		}
+	}
+	return false
 }
 
 // escalator is the privilege tool and its flags, as argv. The setting is

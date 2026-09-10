@@ -63,6 +63,14 @@ type Command struct {
 	// still run as the invoking user, which is what keeps a build out of
 	// root's hands when only the install step needs it.
 	Escalate bool `toml:"escalate"`
+	// Writes lists the paths an escalated command writes to. When every
+	// one of them is writable by the invoking user -- a /usr/local that
+	// belongs to a group the user is in -- the steps run as that user and
+	// the privilege tool is never invoked. A path that does not exist yet is
+	// judged by its nearest existing ancestor, since creating it is a write
+	// to that directory. Relative paths are taken from the command's dir.
+	// Without this list, escalate = true always goes through the tool.
+	Writes []string `toml:"writes"`
 }
 
 // PlatformRun handles both simple run arrays and platform-specific runs.

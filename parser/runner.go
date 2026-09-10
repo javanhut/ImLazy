@@ -107,7 +107,7 @@ func (r *Runner) runCommandWithVisited(name string, visiting map[string]bool, op
 	execOpts := opts
 	execOpts.Env = env
 	execOpts.Dir = dir
-	execOpts.Escalate = cmd.Escalate
+	execOpts.Escalate = cmd.Escalate && needsRoot(r.writeTargets(cmd, extraVars, dir))
 
 	lastErr := r.executeWithRetry(cmd, extraVars, execOpts, resolvedName)
 
@@ -691,6 +691,23 @@ func (c *Config) RunCommandWithOptions(name string, opts RunOptions) error {
 // Deprecated: Use Runner.RunMultipleCommands instead.
 func (c *Config) RunMultipleCommands(commands []string, opts RunOptions, parallel bool) error {
 	return NewRunner(c).RunMultipleCommands(commands, opts, parallel)
+}
+
+// writeTargets is a command's `writes` list with variables expanded and
+// relative paths taken from the command's working directory.
+func (r *Runner) writeTargets(cmd Command, extraVars map[string]string, dir string) []string {
+	out := make([]string, 0, len(cmd.Writes))
+	for _, p := range cmd.Writes {
+		p = strings.TrimSpace(r.Config.interpolateVariables(p, extraVars))
+		if p == "" {
+			continue
+		}
+		if !filepath.IsAbs(p) && dir != "" {
+			p = filepath.Join(dir, p)
+		}
+		out = append(out, p)
+	}
+	return out
 }
 
 // promptFor is the prompt character printed before a step: "$" for the
