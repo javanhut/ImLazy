@@ -15,6 +15,7 @@ import (
 
 // Watcher watches files for changes and triggers callbacks
 type Watcher struct {
+	dir          string
 	patterns     []string
 	debounceTime time.Duration
 	callback     func() error
@@ -25,8 +26,8 @@ type Watcher struct {
 	timer   *time.Timer
 }
 
-// NewWatcher creates a new file watcher
-func NewWatcher(patterns []string, debounceMs int, callback func() error) (*Watcher, error) {
+// NewWatcher creates a file watcher whose patterns are relative to dir.
+func NewWatcher(dir string, patterns []string, debounceMs int, callback func() error) (*Watcher, error) {
 	fsWatcher, err := fsnotify.NewWatcher()
 	if err != nil {
 		return nil, err
@@ -37,6 +38,7 @@ func NewWatcher(patterns []string, debounceMs int, callback func() error) (*Watc
 	}
 
 	return &Watcher{
+		dir:          dir,
 		patterns:     patterns,
 		debounceTime: time.Duration(debounceMs) * time.Millisecond,
 		callback:     callback,
@@ -49,21 +51,17 @@ func NewWatcher(patterns []string, debounceMs int, callback func() error) (*Watc
 func (w *Watcher) Start() error {
 	// Add directories to watch based on patterns
 	dirs := make(map[string]bool)
-	cwd, err := os.Getwd()
-	if err != nil {
-		return err
-	}
 
 	for _, pattern := range w.patterns {
 		// If pattern contains **, we need to walk subdirectories
 		if strings.Contains(pattern, "**") {
-			err := filepath.Walk(cwd, func(path string, info os.FileInfo, err error) error {
+			err := filepath.Walk(w.dir, func(path string, info os.FileInfo, err error) error {
 				if err != nil {
 					return nil // Skip errors
 				}
 				if info.IsDir() {
 					// Skip hidden directories
-					if strings.HasPrefix(info.Name(), ".") && path != cwd {
+					if strings.HasPrefix(info.Name(), ".") && path != w.dir {
 						return filepath.SkipDir
 					}
 					dirs[path] = true
@@ -77,9 +75,9 @@ func (w *Watcher) Start() error {
 			// Simple pattern - just watch the directory part
 			dir := filepath.Dir(pattern)
 			if dir == "" || dir == "." {
-				dir = cwd
+				dir = w.dir
 			} else {
-				dir = filepath.Join(cwd, dir)
+				dir = filepath.Join(w.dir, dir)
 			}
 			if info, err := os.Stat(dir); err == nil && info.IsDir() {
 				dirs[dir] = true
@@ -153,8 +151,7 @@ func (w *Watcher) watch() {
 // matchesPattern checks if a file path matches any of the configured watch patterns,
 // supporting both simple globs and ** recursive patterns.
 func (w *Watcher) matchesPattern(path string) bool {
-	cwd, _ := os.Getwd()
-	relPath, err := filepath.Rel(cwd, path)
+	relPath, err := filepath.Rel(w.dir, path)
 	if err != nil {
 		relPath = path
 	}

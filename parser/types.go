@@ -42,22 +42,25 @@ type Config struct {
 
 // Command represents a single command definition in the configuration.
 type Command struct {
-	Desc       string            `toml:"desc"`
-	Run        PlatformRun       `toml:"run"`
-	Env        map[string]string `toml:"env"`
-	Dep        []string          `toml:"dep"`
-	Alias      []string          `toml:"alias"`
-	Watch      []string          `toml:"watch"`
-	IfChanged  []string          `toml:"if_changed"`
-	Dir        string            `toml:"dir"`
-	Timeout    string            `toml:"timeout"`
-	Pre        []string          `toml:"pre"`
-	Post       []string          `toml:"post"`
-	PostAlways bool              `toml:"post_always"`
-	Retry      int               `toml:"retry"`
-	RetryDelay string            `toml:"retry_delay"`
-	EnvFile    []string          `toml:"env_file"`
-	Restart    bool              `toml:"restart"`
+	Desc      string            `toml:"desc"`
+	Run       PlatformRun       `toml:"run"`
+	Env       map[string]string `toml:"env"`
+	Dep       []string          `toml:"dep"`
+	Alias     []string          `toml:"alias"`
+	Watch     []string          `toml:"watch"`
+	IfChanged []string          `toml:"if_changed"`
+	// Outputs lists the files the command produces. With if_changed, the
+	// command also runs when any of them is missing.
+	Outputs    []string `toml:"outputs"`
+	Dir        string   `toml:"dir"`
+	Timeout    string   `toml:"timeout"`
+	Pre        []string `toml:"pre"`
+	Post       []string `toml:"post"`
+	PostAlways bool     `toml:"post_always"`
+	Retry      int      `toml:"retry"`
+	RetryDelay string   `toml:"retry_delay"`
+	EnvFile    []string `toml:"env_file"`
+	Restart    bool     `toml:"restart"`
 	// Escalate runs this command's own steps through the privilege tool
 	// ([settings] escalate, default sudo). Dependencies, pre and post hooks
 	// still run as the invoking user, which is what keeps a build out of
@@ -153,6 +156,8 @@ type RunOptions struct {
 	// Dir, when non-empty, is the working directory for the child process,
 	// applied via exec.Cmd.Dir instead of a process-wide chdir.
 	Dir string
+	// session tracks what has already run in this invocation.
+	session *runSession
 }
 
 // HistoryEntry represents a command execution in history.

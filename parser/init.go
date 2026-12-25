@@ -55,6 +55,7 @@ run = ["echo Hello from imlazy!"]
 # env = {}  # Add environment variables here
 # watch = ["**/*.go"]  # Watch patterns for watch mode
 # if_changed = ["src/**/*.go"]  # Only run if these files changed
+# outputs = ["bin/app"]  # ...or if these are missing
 # dir = "subdir"  # Working directory for this command
 # timeout = "5m"  # Timeout for command execution
 # pre = ["lint"]  # Commands to run before

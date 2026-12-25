@@ -226,6 +226,9 @@ func (c *Config) Validate() []string {
 	}
 
 	for name, cmd := range c.Commands {
+		if len(cmd.Outputs) > 0 && len(cmd.IfChanged) == 0 {
+			errors = append(errors, fmt.Sprintf("command '%s' has outputs but no if_changed, so outputs has no effect", name))
+		}
 		for _, dep := range cmd.Dep {
 			if _, ok := c.Commands[dep]; !ok {
 				if _, isAlias := c.aliasMap[dep]; !isAlias {
@@ -236,7 +239,7 @@ func (c *Config) Validate() []string {
 	}
 
 	for name := range c.Commands {
-		if err := c.checkCircularDeps(name, make(map[string]bool)); err != nil {
+		if err := c.checkCycles(name); err != nil {
 			errors = append(errors, err.Error())
 		}
 	}
@@ -260,26 +263,4 @@ func (c *Config) Validate() []string {
 	}
 
 	return errors
-}
-
-// checkCircularDeps detects circular dependencies starting from the named command.
-func (c *Config) checkCircularDeps(name string, visiting map[string]bool) error {
-	if visiting[name] {
-		return fmt.Errorf("circular dependency detected involving: %s", name)
-	}
-
-	cmd, ok := c.Commands[name]
-	if !ok {
-		return nil
-	}
-
-	visiting[name] = true
-	for _, dep := range cmd.Dep {
-		if err := c.checkCircularDeps(dep, visiting); err != nil {
-			return err
-		}
-	}
-	visiting[name] = false
-
-	return nil
 }

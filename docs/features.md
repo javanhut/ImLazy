@@ -6,14 +6,14 @@ The stuff that makes ImLazy slightly more than a shell alias.
 
 Can't type? Neither can I.
 
-```bash
-imlazy biuld          # Runs "build"
-imlazy tset           # Runs "test"
+```
+$ imlazy biuld
+Error: command not found: 'biuld'
+Did you mean: build?
 ```
 
-Uses Levenshtein distance. If there's one close match, it runs it. If there are multiple, it gives up and tells you.
-
-Threshold: 2 edits for short names, 3 for longer ones.
+Uses Levenshtein distance (2 edits for short names, 3 for longer ones). It only
+suggests. It used to run the match, until `install` matched `uninstall`.
 
 ## Task Namespacing
 
@@ -72,10 +72,17 @@ Only run if files changed:
 [commands.build]
 run = ["go build -o app"]
 if_changed = ["**/*.go", "go.mod", "go.sum"]
+outputs = ["app"]
 ```
 
 First run: always executes.
-Subsequent runs: skips if none of those files changed.
+Subsequent runs: skips if nothing changed and every output still exists.
+
+- "Changed" covers the files, the command itself, and its arguments, plus the
+  `if_changed` files of anything it depends on.
+- Without `outputs`, ImLazy can't tell that `clean` deleted your binary. List them.
+- It applies to dependencies too: an unchanged `build` is skipped when `package` needs it.
+- Patterns are relative to `lazy.toml`.
 
 Force it anyway:
 
@@ -136,6 +143,9 @@ run = ["go build"]
 ```
 
 With `parallel = true`, `generate` and `lint` run simultaneously.
+
+Parallel or not, a dependency shared by several commands runs once per command you
+type (once in total with `-p`). `pre` and `post` hooks always run.
 
 ### Multiple Commands
 
@@ -229,7 +239,8 @@ dir = "cmd/server"
 run = ["go build -o server"]
 ```
 
-Paths are relative to `lazy.toml` location.
+Paths are relative to `lazy.toml` location. Without `dir`, commands run where
+`lazy.toml` lives, even if you're in a subdirectory. `{{cwd}}` is where you are.
 
 Variables work too:
 

@@ -8,7 +8,9 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -27,6 +29,8 @@ type Runner struct {
 	killed      bool
 	// demotionNoted: the one-time notice about running steps as SUDO_USER.
 	demotionNoted bool
+	// cacheMu guards the if_changed cache file across parallel commands.
+	cacheMu sync.Mutex
 }
 
 // NewRunner creates a Runner bound to the given Config.
@@ -41,10 +45,21 @@ func (r *Runner) RunCommand(name string) error {
 
 // RunCommandWithOptions executes a command with the specified options.
 func (r *Runner) RunCommandWithOptions(name string, opts RunOptions) error {
-	return r.runCommandWithVisited(name, make(map[string]bool), opts)
+	resolvedName, cmd, err := r.resolveCommand(name)
+	if err != nil {
+		return err
+	}
+	if err := r.Config.checkCycles(resolvedName); err != nil {
+		return err
+	}
+	opts.session = newRunSession()
+	run, _ := opts.session.claim(resolvedName)
+	return r.execute(resolvedName, cmd, opts, run)
 }
 
 // RunMultipleCommands runs multiple commands sequentially or in parallel.
+// Sequential commands each get their own session, so `build clean package`
+// rebuilds for package after the clean.
 func (r *Runner) RunMultipleCommands(commands []string, opts RunOptions, parallel bool) error {
 	if parallel {
 		return r.runCommandsParallel(commands, opts)
@@ -58,37 +73,96 @@ func (r *Runner) RunMultipleCommands(commands []string, opts RunOptions, paralle
 	return nil
 }
 
-func (r *Runner) runCommandWithVisited(name string, visiting map[string]bool, opts RunOptions) error {
-	resolvedName, cmd, err := r.resolveCommand(name, opts)
+// runDependency runs a dependency unless this session already has, in which
+// case it waits for that run and shares its outcome.
+func (r *Runner) runDependency(name string, opts RunOptions) error {
+	resolvedName, cmd, err := r.resolveCommand(name)
+	if err != nil {
+		return err
+	}
+	run, first := opts.session.claim(resolvedName)
+	if !first {
+		return run.wait()
+	}
+	if !opts.Quiet {
+		kind := "dependency"
+		if opts.OutputPrefix != "" {
+			kind = "dependency (parallel)"
+		}
+		output.PrintHeader("Running %s: %s", kind, name)
+	}
+	opts.Args = nil
+	opts.IsDependency = true
+	return r.execute(resolvedName, cmd, opts, run)
+}
+
+// runHook runs a pre or post hook. Hooks are explicit steps, so they always
+// run; only their dependencies are shared with the session.
+func (r *Runner) runHook(name string, opts RunOptions) error {
+	resolvedName, cmd, err := r.resolveCommand(name)
+	if err != nil {
+		return err
+	}
+	opts.Args = nil
+	opts.IsDependency = true
+	return r.execute(resolvedName, cmd, opts, nil)
+}
+
+// execute runs a command and its hooks. The outcome is published to run (nil
+// for hooks) before post-hooks start, so a post-hook may depend on the command.
+func (r *Runner) execute(name string, cmd Command, opts RunOptions, run *commandRun) error {
+	startTime := time.Now()
+
+	attempted, err := r.runMain(name, cmd, opts)
+	run.finish(err)
+	if !attempted {
+		return err
+	}
+
+	if !opts.IsDependency && (err == nil || cmd.PostAlways) {
+		for _, hook := range cmd.Post {
+			if !opts.Quiet {
+				output.PrintHeader("Running post-hook: %s", hook)
+			}
+			if err := r.runHook(hook, opts); err != nil && !opts.Quiet {
+				output.PrintWarning("post-hook '%s' failed: %v", hook, err)
+			}
+		}
+	}
 	if err != nil {
 		return err
 	}
 
-	startTime := time.Now()
+	if opts.Verbose && !opts.Quiet && !opts.DryRun {
+		elapsed := time.Since(startTime)
+		output.PrintSuccess("Completed '%s' in %v", name, elapsed.Round(time.Millisecond))
+	}
+	return nil
+}
 
-	if visiting[resolvedName] {
-		return fmt.Errorf("circular dependency detected: %s", resolvedName)
+// runMain runs pre-hooks, dependencies and the command's own steps. attempted
+// reports whether the command's own steps were reached.
+func (r *Runner) runMain(name string, cmd Command, opts RunOptions) (attempted bool, err error) {
+	// A command may just group dependencies, but one with steps for other
+	// platforms only is an error here rather than a silent no-op.
+	if len(cmd.Run.GetForCurrentPlatform()) == 0 && (len(cmd.Dep) == 0 || len(cmd.Run.AllCommands()) > 0) {
+		return false, fmt.Errorf("no run commands defined for '%s'", name)
 	}
 
-	runCommands := cmd.Run.GetForCurrentPlatform()
-	if len(runCommands) == 0 {
-		return fmt.Errorf("no run commands defined for '%s'", resolvedName)
+	if r.shouldSkipIfUnchanged(name, cmd, opts) {
+		return false, nil
 	}
 
-	if r.shouldSkipIfUnchanged(resolvedName, cmd, opts) {
-		return nil
+	if err := r.runPreHooks(name, cmd, opts); err != nil {
+		return false, err
 	}
 
-	if err := r.runHooks(cmd.Pre, "pre", resolvedName, visiting, opts); err != nil {
-		return err
-	}
-
-	if err := r.runDependencies(resolvedName, cmd, visiting, opts); err != nil {
-		return err
+	if err := r.runDependencies(name, cmd, opts); err != nil {
+		return false, err
 	}
 
 	extraVars := map[string]string{
-		"args": strings.Join(opts.Args, " "),
+		"args": quoteArgs(opts.Args),
 	}
 	maps.Copy(extraVars, opts.NamedArgs)
 
@@ -98,101 +172,66 @@ func (r *Runner) runCommandWithVisited(name string, visiting map[string]bool, op
 	// commands run in parallel.
 	env, err := r.buildCommandEnv(cmd, opts)
 	if err != nil {
-		return err
+		return false, err
 	}
 	dir, err := r.resolveWorkingDir(cmd, extraVars, opts)
 	if err != nil {
-		return err
+		return false, err
 	}
 	execOpts := opts
 	execOpts.Env = env
 	execOpts.Dir = dir
 	execOpts.Escalate = cmd.Escalate && needsRoot(r.writeTargets(cmd, extraVars, dir))
 
-	lastErr := r.executeWithRetry(cmd, extraVars, execOpts, resolvedName)
-
-	// Run post-hooks
-	if len(cmd.Post) > 0 && !opts.IsDependency {
-		if lastErr == nil || cmd.PostAlways {
-			for _, hook := range cmd.Post {
-				if !opts.Quiet {
-					output.PrintHeader("Running post-hook: %s", hook)
-				}
-				hookOpts := opts
-				hookOpts.Args = nil
-				hookOpts.IsDependency = true
-				if err := r.runCommandWithVisited(hook, visiting, hookOpts); err != nil {
-					if !opts.Quiet {
-						output.PrintWarning("post-hook '%s' failed: %v", hook, err)
-					}
-				}
-			}
-		}
-	}
-
-	if lastErr != nil {
-		return lastErr
+	if err := r.executeWithRetry(cmd, extraVars, execOpts, name); err != nil {
+		return true, err
 	}
 
 	if len(cmd.IfChanged) > 0 && !opts.DryRun {
-		r.Config.updateIfChangedCache(resolvedName, cmd.IfChanged)
+		r.cacheMu.Lock()
+		defer r.cacheMu.Unlock()
+		if err := r.Config.updateIfChangedCache(name, opts); err != nil && opts.Verbose {
+			output.PrintWarning("Warning: could not update if_changed cache: %v", err)
+		}
 	}
-
-	if opts.Verbose && !opts.Quiet && !opts.DryRun {
-		elapsed := time.Since(startTime)
-		output.PrintSuccess("Completed '%s' in %v", resolvedName, elapsed.Round(time.Millisecond))
-	}
-
-	return nil
+	return true, nil
 }
 
-// resolveCommand resolves a command name (including aliases and fuzzy matching)
-// and returns the resolved name and command definition.
-func (r *Runner) resolveCommand(name string, opts RunOptions) (string, Command, error) {
+// resolveCommand resolves a command name or alias to the resolved name and
+// command definition. A near miss is only ever suggested, never run: "install"
+// is two edits from "uninstall".
+func (r *Runner) resolveCommand(name string) (string, Command, error) {
 	resolvedName := r.Config.ResolveCommandName(name)
-
-	cmd, ok := r.Config.Commands[resolvedName]
-	if ok {
+	if cmd, ok := r.Config.Commands[resolvedName]; ok {
 		return resolvedName, cmd, nil
 	}
 
-	if match := r.Config.FuzzyMatch(name); match != "" {
-		if !opts.Quiet {
-			output.PrintInfo("Fuzzy matched '%s' to '%s'", name, match)
-		}
-		cmd, _ = r.Config.Commands[match]
-		return match, cmd, nil
-	}
-
 	suggestions := r.Config.findSimilarCommands(name)
+	if match := r.Config.FuzzyMatch(name); match != "" {
+		suggestions = slices.DeleteFunc(suggestions, func(s string) bool { return s == match })
+		suggestions = slices.Insert(suggestions, 0, match)
+	}
 	if len(suggestions) > 0 {
 		return "", Command{}, fmt.Errorf("command not found: '%s'\nDid you mean: %s?", name, strings.Join(suggestions, ", "))
 	}
 	return "", Command{}, fmt.Errorf("command not found: '%s'\nRun 'imlazy help' to see available commands", name)
 }
 
-// shouldSkipIfUnchanged checks if the command should be skipped because files
-// haven't changed since the last run.
+// shouldSkipIfUnchanged checks if the command should be skipped because nothing
+// it depends on has changed since its last successful run.
 func (r *Runner) shouldSkipIfUnchanged(name string, cmd Command, opts RunOptions) bool {
-	if len(cmd.IfChanged) == 0 || opts.Force || opts.DryRun || opts.IsDependency {
+	if len(cmd.IfChanged) == 0 || opts.Force || opts.DryRun {
 		return false
 	}
 
-	changed, err := r.Config.checkIfChanged(name, cmd.IfChanged)
-	if err != nil {
-		if opts.Verbose {
-			output.PrintWarning("Warning: could not check if_changed: %v", err)
-		}
-		return false
-	}
+	r.cacheMu.Lock()
+	changed := r.Config.checkIfChanged(name, opts)
+	r.cacheMu.Unlock()
 
-	if !changed {
-		if !opts.Quiet {
-			output.PrintInfo("Skipping '%s': no files changed", name)
-		}
-		return true
+	if !changed && !opts.Quiet {
+		output.PrintInfo("Skipping '%s': no files changed", name)
 	}
-	return false
+	return !changed
 }
 
 // buildCommandEnv computes the full environment for a command by layering its
@@ -242,13 +281,18 @@ func (r *Runner) applyConfigEnv(env map[string]string, vars map[string]string, o
 	}
 }
 
-// resolveWorkingDir computes the absolute working directory for a command's
-// dir field (interpolated, resolved relative to the config dir). It returns ""
-// when no dir is set. It does not chdir the process — the directory is applied
-// to the child via exec.Cmd.Dir, which is safe under parallel execution.
+// resolveWorkingDir computes the absolute working directory for a command: its
+// dir field (interpolated, resolved relative to the config dir), or the config
+// dir itself when no dir is set, so a command behaves the same from any
+// subdirectory. It does not chdir the process — the directory is applied to the
+// child via exec.Cmd.Dir, which is safe under parallel execution.
 func (r *Runner) resolveWorkingDir(cmd Command, extraVars map[string]string, opts RunOptions) (string, error) {
 	if cmd.Dir == "" {
-		return "", nil
+		dir := r.Config.configDir
+		if opts.DryRun && !opts.Quiet && dir != "" && dir != getCwd() {
+			fmt.Printf("[dry-run] cd %s\n", dir)
+		}
+		return dir, nil
 	}
 
 	dir := r.Config.interpolateVariables(cmd.Dir, extraVars)
@@ -293,47 +337,30 @@ func envSlice(m map[string]string) []string {
 	return out
 }
 
-// runHooks executes pre or post hook commands.
-func (r *Runner) runHooks(hooks []string, kind string, resolvedName string, visiting map[string]bool, opts RunOptions) error {
-	if len(hooks) == 0 || opts.IsDependency {
+// runPreHooks runs a top-level command's pre hooks, stopping at a failure.
+func (r *Runner) runPreHooks(name string, cmd Command, opts RunOptions) error {
+	if opts.IsDependency {
 		return nil
 	}
-
-	for _, hook := range hooks {
+	for _, hook := range cmd.Pre {
 		if !opts.Quiet {
-			output.PrintHeader("Running %s-hook: %s", kind, hook)
+			output.PrintHeader("Running pre-hook: %s", hook)
 		}
-		hookOpts := opts
-		hookOpts.Args = nil
-		hookOpts.IsDependency = true
-		if err := r.runCommandWithVisited(hook, visiting, hookOpts); err != nil {
-			return fmt.Errorf("%s-hook '%s' failed for command '%s': %w", kind, hook, resolvedName, err)
+		if err := r.runHook(hook, opts); err != nil {
+			return fmt.Errorf("pre-hook '%s' failed for command '%s': %w", hook, name, err)
 		}
 	}
 	return nil
 }
 
 // runDependencies executes dependency commands either sequentially or in parallel.
-func (r *Runner) runDependencies(name string, cmd Command, visiting map[string]bool, opts RunOptions) error {
-	if len(cmd.Dep) == 0 {
-		return nil
-	}
-
-	visiting[name] = true
-	defer func() { visiting[name] = false }()
-
-	if r.Config.Settings.Parallel {
-		return r.runDepsParallel(cmd.Dep, visiting, opts)
+func (r *Runner) runDependencies(name string, cmd Command, opts RunOptions) error {
+	if r.Config.Settings.Parallel && len(cmd.Dep) > 0 {
+		return r.runDepsParallel(cmd.Dep, opts)
 	}
 
 	for _, dep := range cmd.Dep {
-		if !opts.Quiet {
-			output.PrintHeader("Running dependency: %s", dep)
-		}
-		depOpts := opts
-		depOpts.Args = nil
-		depOpts.IsDependency = true
-		if err := r.runCommandWithVisited(dep, visiting, depOpts); err != nil {
+		if err := r.runDependency(dep, opts); err != nil {
 			return fmt.Errorf("dependency '%s' failed for command '%s': %w", dep, name, err)
 		}
 	}
@@ -393,14 +420,22 @@ func (r *Runner) executeWithRetry(cmd Command, extraVars map[string]string, opts
 	return lastErr
 }
 
-// executeCommands runs the command list with optional timeout.
+// executeCommands runs the command list with optional timeout. Arguments after
+// "--" replace {{args}} wherever it appears; when no step mentions it, they are
+// appended to the last step only.
 func (r *Runner) executeCommands(runCommands []string, extraVars map[string]string, timeout time.Duration, opts RunOptions) error {
-	for _, command := range runCommands {
+	appendTo := -1
+	if len(opts.Args) > 0 && !slices.ContainsFunc(runCommands, func(s string) bool { return strings.Contains(s, "{{args}}") }) {
+		appendTo = len(runCommands) - 1
+	}
+
+	for i, command := range runCommands {
 		interpolatedCmd := r.Config.interpolateVariables(command, extraVars)
 		interpolatedCmd = r.resolvePlaceholders(interpolatedCmd, extraVars, opts)
 
-		if len(opts.Args) > 0 && !strings.Contains(command, "{{args}}") {
-			interpolatedCmd = interpolatedCmd + " " + strings.Join(opts.Args, " ")
+		if i == appendTo {
+			// A multi-line step ends in a newline; keep the args on its last line.
+			interpolatedCmd = strings.TrimRight(interpolatedCmd, " \t\r\n") + " " + quoteArgs(opts.Args)
 		}
 
 		if opts.DryRun {
@@ -419,6 +454,22 @@ func (r *Runner) executeCommands(runCommands []string, extraVars map[string]stri
 		}
 	}
 	return nil
+}
+
+// shellSafeArg matches arguments no shell would split or expand.
+var shellSafeArg = regexp.MustCompile(`^[A-Za-z0-9_@%+=:,./-]+$`)
+
+// quoteArgs joins arguments for a shell command line, single-quoting those that
+// need it so each one reaches the command exactly as the user typed it.
+func quoteArgs(args []string) string {
+	quoted := make([]string, len(args))
+	for i, arg := range args {
+		if !shellSafeArg.MatchString(arg) {
+			arg = "'" + strings.ReplaceAll(arg, "'", `'\''`) + "'"
+		}
+		quoted[i] = arg
+	}
+	return strings.Join(quoted, " ")
 }
 
 // buildCommand creates an exec.Cmd that runs cmdStr through the configured
@@ -606,7 +657,7 @@ func maxNameLen(names []string) int {
 }
 
 // runDepsParallel runs dependencies in parallel with prefixed output.
-func (r *Runner) runDepsParallel(deps []string, visiting map[string]bool, opts RunOptions) error {
+func (r *Runner) runDepsParallel(deps []string, opts RunOptions) error {
 	var wg sync.WaitGroup
 	errChan := make(chan error, len(deps))
 	width := maxNameLen(deps)
@@ -615,20 +666,10 @@ func (r *Runner) runDepsParallel(deps []string, visiting map[string]bool, opts R
 		wg.Add(1)
 		go func(depName string, idx int) {
 			defer wg.Done()
-
-			visitingCopy := make(map[string]bool)
-			maps.Copy(visitingCopy, visiting)
-
-			if !opts.Quiet {
-				output.PrintHeader("Running dependency (parallel): %s", depName)
-			}
-
 			depOpts := opts
-			depOpts.Args = nil
-			depOpts.IsDependency = true
 			depOpts.OutputPrefix = padToWidth(depName, width)
 			depOpts.PrefixColor = idx
-			if err := r.runCommandWithVisited(depName, visitingCopy, depOpts); err != nil {
+			if err := r.runDependency(depName, depOpts); err != nil {
 				errChan <- fmt.Errorf("dependency '%s' failed: %w", depName, err)
 			}
 		}(dep, i)
@@ -636,41 +677,55 @@ func (r *Runner) runDepsParallel(deps []string, visiting map[string]bool, opts R
 
 	wg.Wait()
 	close(errChan)
+	return <-errChan
+}
 
-	for err := range errChan {
+// runCommandsParallel runs commands in parallel with prefixed output. They
+// share one session, and all are claimed before any starts, so a command that
+// is also a dependency of another runs once, with its own hooks and arguments.
+func (r *Runner) runCommandsParallel(commands []string, opts RunOptions) error {
+	type job struct {
+		name string
+		cmd  Command
+		run  *commandRun
+	}
+	opts.session = newRunSession()
+	var jobs []job
+	var names []string
+	for _, command := range commands {
+		name, cmd, err := r.resolveCommand(command)
+		if err != nil {
+			return err
+		}
+		if run, first := opts.session.claim(name); first {
+			jobs = append(jobs, job{name, cmd, run})
+			names = append(names, name)
+		}
+	}
+	if err := r.Config.checkCycles(names...); err != nil {
 		return err
 	}
 
-	return nil
-}
-
-// runCommandsParallel runs commands in parallel with prefixed output.
-func (r *Runner) runCommandsParallel(commands []string, opts RunOptions) error {
 	var wg sync.WaitGroup
-	errChan := make(chan error, len(commands))
-	width := maxNameLen(commands)
+	errChan := make(chan error, len(jobs))
+	width := maxNameLen(names)
 
-	for i, cmd := range commands {
+	for i, j := range jobs {
 		wg.Add(1)
-		go func(cmdName string, idx int) {
+		go func(j job, idx int) {
 			defer wg.Done()
 			cmdOpts := opts
-			cmdOpts.OutputPrefix = padToWidth(cmdName, width)
+			cmdOpts.OutputPrefix = padToWidth(j.name, width)
 			cmdOpts.PrefixColor = idx
-			if err := r.RunCommandWithOptions(cmdName, cmdOpts); err != nil {
-				errChan <- fmt.Errorf("command '%s' failed: %w", cmdName, err)
+			if err := r.execute(j.name, j.cmd, cmdOpts, j.run); err != nil {
+				errChan <- fmt.Errorf("command '%s' failed: %w", j.name, err)
 			}
-		}(cmd, i)
+		}(j, i)
 	}
 
 	wg.Wait()
 	close(errChan)
-
-	for err := range errChan {
-		return err
-	}
-
-	return nil
+	return <-errChan
 }
 
 // Legacy methods on Config for backward compatibility.

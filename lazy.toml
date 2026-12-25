@@ -19,6 +19,7 @@ run = ["go build -o {{name}}"]
 alias = ["b"]
 watch = ["**/*.go"]
 if_changed = ["**/*.go", "go.mod", "go.sum"]
+outputs = ["{{name}}"]
 
 [commands.test]
 desc = "Test current project"

@@ -81,17 +81,17 @@ Done.
 
 - **Zero-config** - no `lazy.toml`? Go/Node/Rust/Python commands are auto-detected
 - **Aliases** - `imlazy b` instead of `imlazy build`
-- **Dependencies** - run commands in order
+- **Dependencies** - run commands in order, shared ones only once
 - **Variables** - `{{name}}` interpolation
 - **Runtime placeholders** - `imlazy deploy env=prod` fills `{{env}}`
 - **Watch mode** - re-run on file changes, or `restart = true` for dev servers
 - **Platform-specific** - different commands for linux/mac/windows
-- **Fuzzy matching** - typos are forgiven
+- **Fuzzy matching** - typos get a suggestion, never a surprise
 - **Interactive picker** - frecency-sorted, so your favorite command is on top
 - **Parallel execution** - go fast, with color-prefixed output
 - **Dotenv support** - load `.env` files
 - **Timeouts & retries** - for flaky stuff
-- **Hooks & conditionals** - `pre`/`post` commands, `if_changed` to skip work that's already done
+- **Hooks & conditionals** - `pre`/`post` commands, `if_changed`/`outputs` to skip work that's already done
 - **Escalation done right** - `escalate = true` runs only that command's steps as root; the build it depends on stays yours. Add `writes = [...]` and it skips root entirely when you can already write there
 - **Namespacing** - `test:unit`, `test:e2e`, run with `test:*`
 - **Migration** - auto-convert Makefiles, justfiles, Taskfiles, or npm scripts

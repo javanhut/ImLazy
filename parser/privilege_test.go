@@ -141,7 +141,7 @@ func TestEscalateIsNotInheritedByDependencies(t *testing.T) {
 		t.Fatal("fixture wrong")
 	}
 	// The dependency options are derived from opts, not execOpts, in
-	// runCommandWithVisited; assert the field default that relies on.
+	// Runner.runMain; assert the field default that relies on.
 	var depOpts RunOptions
 	if depOpts.Escalate {
 		t.Error("RunOptions.Escalate must default to false")

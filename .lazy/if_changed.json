@@ -1,0 +1,3 @@
+{
+  "build:**/*.go,go.mod,go.sum": "630522a21036187f45292fa94eb0f36a97ca188e6e438e3359fb9e27e71cf1b1"
+}

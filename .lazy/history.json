@@ -1,0 +1,128 @@
+[
+  {
+    "command": "build",
+    "args": null,
+    "timestamp": "2026-06-10T02:26:42.057335-04:00",
+    "exit_code": 0
+  },
+  {
+    "command": "install",
+    "args": null,
+    "timestamp": "2026-06-17T01:41:12.68325-04:00",
+    "exit_code": 1
+  },
+  {
+    "command": "install",
+    "args": null,
+    "timestamp": "2026-06-17T01:41:25.125094-04:00",
+    "exit_code": 0
+  },
+  {
+    "command": "uninstall",
+    "args": null,
+    "timestamp": "2026-06-23T00:59:50.780364-04:00",
+    "exit_code": 1
+  },
+  {
+    "command": "uninstall",
+    "args": null,
+    "timestamp": "2026-06-23T00:59:56.919041-04:00",
+    "exit_code": 0
+  },
+  {
+    "command": "install",
+    "args": null,
+    "timestamp": "2026-06-23T01:00:10.142644-04:00",
+    "exit_code": 0
+  },
+  {
+    "command": "uninstall",
+    "args": null,
+    "timestamp": "2026-07-11T05:20:11.479212-03:00",
+    "exit_code": 0
+  },
+  {
+    "command": "install",
+    "args": null,
+    "timestamp": "2026-07-11T05:20:12.10729-03:00",
+    "exit_code": 0
+  },
+  {
+    "command": "test",
+    "args": null,
+    "timestamp": "2026-07-11T05:20:26.144325-03:00",
+    "exit_code": 0
+  },
+  {
+    "command": "tui",
+    "args": null,
+    "timestamp": "2026-07-11T05:20:34.590397-03:00",
+    "exit_code": 0
+  },
+  {
+    "command": "uninstall",
+    "args": null,
+    "timestamp": "2026-07-11T05:26:26.568551-03:00",
+    "exit_code": 1
+  },
+  {
+    "command": "uninstall",
+    "args": null,
+    "timestamp": "2026-07-11T05:26:42.603282-03:00",
+    "exit_code": 0
+  },
+  {
+    "command": "install",
+    "args": null,
+    "timestamp": "2026-07-11T05:26:57.588851-03:00",
+    "exit_code": 0
+  },
+  {
+    "command": "uninstall",
+    "args": null,
+    "timestamp": "2026-07-11T05:51:41.510655-03:00",
+    "exit_code": 1
+  },
+  {
+    "command": "uninstall",
+    "args": null,
+    "timestamp": "2026-07-11T05:51:48.025046-03:00",
+    "exit_code": 0
+  },
+  {
+    "command": "install",
+    "args": null,
+    "timestamp": "2026-07-11T05:51:58.427479-03:00",
+    "exit_code": 0
+  },
+  {
+    "command": "uninstall",
+    "args": null,
+    "timestamp": "2026-07-11T06:22:35.67834-03:00",
+    "exit_code": 0
+  },
+  {
+    "command": "install",
+    "args": null,
+    "timestamp": "2026-07-11T06:22:36.106765-03:00",
+    "exit_code": 0
+  },
+  {
+    "command": "uninstall",
+    "args": null,
+    "timestamp": "2026-09-12T07:28:29.084637-04:00",
+    "exit_code": 0
+  },
+  {
+    "command": "install",
+    "args": null,
+    "timestamp": "2026-09-12T07:28:43.610634-04:00",
+    "exit_code": 1
+  },
+  {
+    "command": "install",
+    "args": null,
+    "timestamp": "2026-09-12T07:29:13.987694-04:00",
+    "exit_code": 0
+  }
+]

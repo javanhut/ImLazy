@@ -101,7 +101,7 @@ These exist automatically. You're welcome.
 |----------|-----------|
 | `{{os}}` | `linux`, `darwin`, `windows` |
 | `{{arch}}` | `amd64`, `arm64`, etc |
-| `{{cwd}}` | Current working directory |
+| `{{cwd}}` | The directory you ran `imlazy` from |
 | `{{args}}` | Arguments passed after `--` |
 
 ## Environment Variables
@@ -143,12 +143,24 @@ post_always = true                  # Run post even on failure
 retry = 3                           # Try this many times
 retry_delay = "1s"                  # Wait between retries
 watch = ["**/*.go"]                 # Patterns for watch mode
-if_changed = ["**/*.go", "go.mod"]  # Only run if these changed
+if_changed = ["**/*.go", "go.mod"]  # Only run if these changed...
+outputs = ["app"]                   # ...or any of these is missing
 env_file = [".env.build"]           # Load these env files for this command
 restart = true                      # Watch mode: kill and relaunch on change (dev servers)
 escalate = true                     # Run these steps as root; deps still run as you
 writes = ["/usr/local/bin"]         # ...unless you can already write everything listed here
 ```
+
+### Grouping Commands
+
+A command with `dep` doesn't need a `run`:
+
+```toml
+[commands.ci]
+dep = ["lint", "test"]
+```
+
+Arguments after `--` go to a command's own steps, so a group ignores them.
 
 ### Platform-Specific Commands
 
@@ -300,7 +312,8 @@ dir = "web/frontend"
 run = ["npm run build"]
 ```
 
-Relative paths are relative to the `lazy.toml` location.
+Relative paths are relative to the `lazy.toml` location, which is also where
+commands without a `dir` run.
 
 ### Dotenv Files
 

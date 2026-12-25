@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -369,7 +370,7 @@ func main() {
 		maybeNotify(info, strings.Join(commands, " "), time.Since(start), runErr != nil, opts)
 		if runErr != nil {
 			output.PrintError("Error: %v", runErr)
-			os.Exit(1)
+			os.Exit(exitCodeFor(runErr))
 		}
 		return
 	}
@@ -381,8 +382,26 @@ func main() {
 	maybeNotify(info, command, time.Since(start), runErr != nil, opts)
 	if runErr != nil {
 		output.PrintError("Error: %v", runErr)
-		os.Exit(1)
+		os.Exit(exitCodeFor(runErr))
 	}
+}
+
+// exitCodeFor maps a task error to a process exit code: the failing command's
+// own code, 128+signal when it was killed by a signal, otherwise 1.
+func exitCodeFor(err error) int {
+	if err == nil {
+		return 0
+	}
+	var ee *exec.ExitError
+	if errors.As(err, &ee) {
+		if code := ee.ExitCode(); code > 0 {
+			return code
+		}
+		if ws, ok := ee.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
+			return 128 + int(ws.Signal())
+		}
+	}
+	return 1
 }
 
 // recordRun appends a run to history unless history is disabled
@@ -391,10 +410,7 @@ func recordRun(history *parser.HistoryStore, enabled bool, command string, opts 
 	if !enabled {
 		return
 	}
-	exitCode := 0
-	if runErr != nil {
-		exitCode = 1
-	}
+	exitCode := exitCodeFor(runErr)
 	history.Add(parser.HistoryEntry{
 		Command:   command,
 		Args:      opts.Args,
@@ -607,7 +623,7 @@ func runWatchMode(runner *parser.Runner, info *parser.Config, command string, op
 
 	resolved := info.ResolveCommandName(command)
 	if cmd, ok := info.GetCommand(resolved); ok && cmd.Restart {
-		runWatchRestart(runner, resolved, patterns, opts)
+		runWatchRestart(runner, info, resolved, patterns, opts)
 		return
 	}
 
@@ -618,7 +634,7 @@ func runWatchMode(runner *parser.Runner, info *parser.Config, command string, op
 		output.PrintError("Error: %v", err)
 	}
 
-	w, err := watcher.NewWatcher(patterns, 300, func() error {
+	w, err := watcher.NewWatcher(info.ConfigDir(), patterns, 300, func() error {
 		return runner.RunCommandWithOptions(command, opts)
 	})
 	if err != nil {
@@ -642,7 +658,7 @@ func runWatchMode(runner *parser.Runner, info *parser.Config, command string, op
 // runWatchRestart implements dev-server style watching for commands with
 // restart = true: the command keeps running, and on file change its process
 // group is killed and the command relaunched.
-func runWatchRestart(runner *parser.Runner, command string, patterns []string, opts parser.RunOptions) {
+func runWatchRestart(runner *parser.Runner, info *parser.Config, command string, patterns []string, opts parser.RunOptions) {
 	opts.Service = true
 
 	output.PrintInfo("Watching for changes (restart mode): %v", patterns)
@@ -660,7 +676,7 @@ func runWatchRestart(runner *parser.Runner, command string, patterns []string, o
 	}
 	start()
 
-	w, err := watcher.NewWatcher(patterns, 300, func() error {
+	w, err := watcher.NewWatcher(info.ConfigDir(), patterns, 300, func() error {
 		if runner.Terminate() {
 			select {
 			case <-done:

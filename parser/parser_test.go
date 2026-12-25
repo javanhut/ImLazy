@@ -1025,7 +1025,7 @@ func TestResolveCommand(t *testing.T) {
 	runner := NewRunner(cfg)
 
 	// Direct name
-	name, cmd, err := runner.resolveCommand("build", RunOptions{})
+	name, cmd, err := runner.resolveCommand("build")
 	if err != nil {
 		t.Fatalf("resolveCommand(build) error: %v", err)
 	}
@@ -1034,7 +1034,7 @@ func TestResolveCommand(t *testing.T) {
 	}
 
 	// Alias
-	name, cmd, err = runner.resolveCommand("b", RunOptions{})
+	name, cmd, err = runner.resolveCommand("b")
 	if err != nil {
 		t.Fatalf("resolveCommand(b) error: %v", err)
 	}
@@ -1043,7 +1043,7 @@ func TestResolveCommand(t *testing.T) {
 	}
 
 	// Unknown command
-	_, _, err = runner.resolveCommand("nonexistent_xyz", RunOptions{})
+	_, _, err = runner.resolveCommand("nonexistent_xyz")
 	if err == nil {
 		t.Error("expected error for unknown command")
 	}

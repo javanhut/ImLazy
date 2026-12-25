@@ -145,7 +145,10 @@ run = ["go test {{args}} ./..."]
 
 Then `imlazy test -- -v` becomes `go test -v ./...`
 
-If you don't use `{{args}}`, arguments are appended to the end anyway.
+If no step uses `{{args}}`, arguments are appended to the last step.
+
+Arguments are quoted for you, so `-- "hello world"` stays one argument. Don't put
+quotes around `{{args}}` yourself.
 
 ## Dry Run
 
@@ -324,8 +327,8 @@ imlazy -p lint test
 # Pass arguments
 imlazy test -- -v -run TestSomething
 
-# Fuzzy matching (typo tolerance)
-imlazy biuld              # Still runs "build"
+# Typos
+imlazy biuld              # Suggests "build"
 
 # Replay last
 imlazy last
@@ -450,6 +453,7 @@ Review the generated file and adjust as needed.
 | Code | Meaning |
 |------|---------|
 | 0 | Success |
-| 1 | Command failed, config error, or user error |
+| 1 | Config error or user error |
+| anything else | Whatever the failing command returned (128 + signal if it was killed) |
 
-Nothing fancy. 0 is good, not-0 is bad.
+0 is good, not-0 is bad.

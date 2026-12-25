@@ -114,6 +114,7 @@ func (c *Config) findSimilarCommands(name string) []string {
 		}
 	}
 
+	sort.Strings(suggestions)
 	return suggestions
 }
 
